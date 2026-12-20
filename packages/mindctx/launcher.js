@@ -8,9 +8,18 @@ const { dirname, join } = require("node:path");
 const PLATFORM_PACKAGES = {
   "win32-x64": "@mindctx/win32-x64",
   "linux-x64": "@mindctx/linux-x64",
-  "linux-arm64": "@mindctx/linux-arm64",
   "darwin-x64": "@mindctx/darwin-x64",
   "darwin-arm64": "@mindctx/darwin-arm64",
+};
+
+// Platforms mindctx supports but ships no prebuilt binary for. The release
+// pipeline builds x64 only, so no platform package is ever published for these.
+// Naming them here keeps the failure honest: pointing at a package that was
+// never published would send the user chasing a registry mirror that cannot
+// help them.
+const PLATFORMS_WITHOUT_PREBUILT = {
+  "linux-arm64":
+    "mindctx: no prebuilt Linux arm64 binary (the release pipeline ships x64 only). Install from source: cargo install mindctx",
 };
 
 function mapPlatform(platform) {
@@ -29,11 +38,22 @@ function resolveBinPath(packageName, exe) {
 
 // Export functions for testing when required as a module
 if (require.main !== module) {
-  module.exports = { PLATFORM_PACKAGES, mapPlatform, resolveBinPath };
+  module.exports = {
+    PLATFORM_PACKAGES,
+    PLATFORMS_WITHOUT_PREBUILT,
+    mapPlatform,
+    resolveBinPath,
+  };
 } else {
   // Main CLI execution (only when run directly)
   const platform = `${process.platform}-${process.arch}`;
   const packageName = mapPlatform(platform);
+
+const noPrebuilt = PLATFORMS_WITHOUT_PREBUILT[platform];
+if (noPrebuilt) {
+  console.error(noPrebuilt);
+  process.exit(1);
+}
 
 if (!packageName) {
   console.error(`mindctx: unsupported platform ${platform}`);

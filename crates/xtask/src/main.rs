@@ -9,12 +9,32 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Staging map: dist target triple -> npm platform package directory.
-const PLATFORM_TARGETS: &[(&str, &str)] = &[
-    ("aarch64-apple-darwin", "mindctx-darwin-arm64"),
-    ("x86_64-apple-darwin", "mindctx-darwin-x64"),
-    ("x86_64-unknown-linux-musl", "mindctx-linux-x64"),
-    ("x86_64-pc-windows-msvc", "mindctx-win32-x64"),
+// Staging map: dist target triple -> npm platform package directory -> user-facing release
+// asset suffix (the cargo triple's `unknown` vendor placeholder is dropped so the asset name
+// reads like the Apple assets, e.g. `mindctx-x86_64-linux-musl` not `mindctx-x86_64-unknown-linux-musl`).
+// The dist directory and the cargo invocation keep the canonical triple — only the published
+// asset name is renamed.
+const PLATFORM_TARGETS: &[(&str, &str, &str)] = &[
+    (
+        "aarch64-apple-darwin",
+        "mindctx-darwin-arm64",
+        "aarch64-apple-darwin",
+    ),
+    (
+        "x86_64-apple-darwin",
+        "mindctx-darwin-x64",
+        "x86_64-apple-darwin",
+    ),
+    (
+        "x86_64-unknown-linux-musl",
+        "mindctx-linux-x64",
+        "x86_64-linux-musl",
+    ),
+    (
+        "x86_64-pc-windows-msvc",
+        "mindctx-win32-x64",
+        "x86_64-pc-windows-msvc",
+    ),
 ];
 
 // crates.io publish order (dependency order): core first, then mcp, then the cli binary.
@@ -63,18 +83,33 @@ fn dist(args: &[String]) {
     };
 
     if dry_run {
+        let Some(suffix) = asset_suffix_for(target) else {
+            eprintln!(
+                "xtask dist: unknown target {} (not in PLATFORM_TARGETS)",
+                target
+            );
+            std::process::exit(2);
+        };
         println!("plan: cargo build --release --target {} -p mindctx", target);
         println!("plan: mkdir -p dist/{}", target);
         println!(
             "plan: cp target/{}/release/mindctx[.exe] dist/{}/mindctx-{}[.exe]",
-            target, target, target
+            target, target, suffix
         );
         println!(
             "plan: write dist/{}/SHA256SUMS with \"<hash>  {}/mindctx-{}[.exe]\"",
-            target, target, target
+            target, target, suffix
         );
         return;
     }
+
+    let suffix = asset_suffix_for(target).unwrap_or_else(|| {
+        eprintln!(
+            "xtask dist: unknown target {} (not in PLATFORM_TARGETS)",
+            target
+        );
+        std::process::exit(2);
+    });
 
     // Build
     let status = Command::new("cargo")
@@ -90,35 +125,47 @@ fn dist(args: &[String]) {
     fs::create_dir_all(&dist_dir).expect("create dist dir failed");
 
     // The release binary is staged under a target-qualified name: GitHub Release assets are
-    // flat, and four binaries named `mindctx` would collapse into one upload.
+    // flat, and four binaries named `mindctx` would collapse into one upload. The asset name
+    // uses the user-facing suffix (no `unknown` vendor placeholder) while the dist directory
+    // keeps the cargo triple for build traceability.
     let src = Path::new("target")
         .join(target)
         .join("release")
         .join(packaged_binary_name(target));
-    let dst = dist_dir.join(staged_binary_name(target));
+    let dst = dist_dir.join(staged_binary_name(suffix));
     fs::copy(&src, &dst).expect("copy binary failed");
 
-    // SHA256, target-qualified so a combined multi-platform SHA256SUMS stays matchable
+    // SHA256, dist dir uses the cargo triple (build traceability); the asset name uses the
+    // user-facing suffix so the installer and the SHA256SUMS entry agree.
     let sha256 = sha256_file(&dst);
     let checksum_path = dist_dir.join("SHA256SUMS");
     fs::write(
         &checksum_path,
-        format!("{}  {}/{}\n", sha256, target, staged_binary_name(target)),
+        format!("{}  {}/{}\n", sha256, target, staged_binary_name(suffix)),
     )
     .expect("write SHA256SUMS failed");
 
     println!("dist: {} -> {:?}", dst.display(), checksum_path);
 }
 
-/// Release-asset file name for a target: target-qualified so the flat GitHub Release asset
-/// namespace never collides across the build matrix. Keeps the `.exe` suffix
-/// on Windows targets.
-fn staged_binary_name(target: &str) -> String {
-    if target.contains("windows") {
-        format!("mindctx-{target}.exe")
+/// Release-asset file name for a target: user-facing suffix so the flat GitHub Release asset
+/// namespace never collides across the build matrix. The suffix is the cargo triple minus the
+/// `unknown` vendor placeholder (see [`PLATFORM_TARGETS`]). Keeps the `.exe` suffix on Windows.
+fn staged_binary_name(asset_suffix: &str) -> String {
+    if asset_suffix.contains("windows") {
+        format!("mindctx-{asset_suffix}.exe")
     } else {
-        format!("mindctx-{target}")
+        format!("mindctx-{asset_suffix}")
     }
+}
+
+/// Resolves the user-facing asset suffix for a cargo target triple. The cargo triple stays the
+/// authoritative input (it's what `cargo build` and `about.toml` consume); the suffix is a
+/// presentation concern only.
+fn asset_suffix_for(target: &str) -> Option<&'static str> {
+    PLATFORM_TARGETS
+        .iter()
+        .find_map(|(triple, _, suffix)| (*triple == target).then_some(*suffix))
 }
 
 /// File name of the binary inside an npm platform package's bin/ dir: the launcher's
@@ -560,10 +607,10 @@ fn npm_version_sync(
 
     if dry_run {
         println!("plan: all package.json versions match workspace version");
-        for (target, pkg) in PLATFORM_TARGETS {
+        for (target, pkg, suffix) in PLATFORM_TARGETS {
             println!(
                 "plan: stage {}/mindctx-{}[.exe] -> packages/{}/bin/mindctx[.exe]",
-                target, target, pkg
+                target, suffix, pkg
             );
         }
         return Ok(());
@@ -634,8 +681,8 @@ fn check_package_versions(
 // The target-qualified staged name is renamed back to the packaged mindctx[.exe] the launcher
 // expects. All four artifacts are required.
 fn stage_platform_bins(packages_dir: &Path, dist_dir: &Path) -> Result<(), String> {
-    for (target, pkg) in PLATFORM_TARGETS {
-        let src = dist_dir.join(target).join(staged_binary_name(target));
+    for (target, pkg, suffix) in PLATFORM_TARGETS {
+        let src = dist_dir.join(target).join(staged_binary_name(suffix));
         if !src.exists() {
             return Err(format!(
                 "missing dist artifact {}: run `cargo run -p xtask -- dist --target {}` first",
@@ -1219,20 +1266,20 @@ mod tests {
             &packages.join("mindctx/package.json"),
             r#"{"name":"mindctx","version":"0.0.1"}"#,
         );
-        for (target, pkg) in PLATFORM_TARGETS {
+        for (target, pkg, suffix) in PLATFORM_TARGETS {
             write(
                 &packages.join(pkg).join("package.json"),
                 r#"{"name":"x","version":"0.0.1"}"#,
             );
             write(
-                &dist.join(target).join(staged_binary_name(target)),
+                &dist.join(target).join(staged_binary_name(suffix)),
                 "#!/bin/sh\nexit 0\n",
             );
         }
 
         stage_platform_bins(&packages, &dist).unwrap();
 
-        for (target, pkg) in PLATFORM_TARGETS {
+        for (target, pkg, _suffix) in PLATFORM_TARGETS {
             // The packaged bin must carry the launcher-expected name, not the staged one
             //.
             let staged = packages
@@ -1249,19 +1296,22 @@ mod tests {
         }
     }
 
-    /// Release-asset names stay target-qualified (unique in the flat GitHub Release
-    /// namespace) while the packaged bin keeps the launcher-expected plain name.
+    /// Release-asset names stay suffix-qualified (unique in the flat GitHub Release
+    /// namespace) while the packaged bin keeps the launcher-expected plain name. The suffix
+    /// is the cargo triple with the `unknown` vendor placeholder stripped — the cargo triple
+    /// itself stays in the dist directory for build traceability.
     #[test]
     fn test_staged_names_are_target_qualified_and_packaged_names_are_plain() {
         let mut staged_names: Vec<String> = Vec::new();
-        for (target, _) in PLATFORM_TARGETS {
-            let staged = staged_binary_name(target);
+        for (triple, _, suffix) in PLATFORM_TARGETS {
+            let staged = staged_binary_name(suffix);
             assert!(
-                staged.starts_with("mindctx-") && staged.contains(target),
-                "{} not target-qualified",
-                staged
+                staged.starts_with("mindctx-") && staged.contains(suffix),
+                "{} not target-qualified (suffix {})",
+                staged,
+                suffix
             );
-            let packaged = packaged_binary_name(target);
+            let packaged = packaged_binary_name(triple);
             assert_eq!(
                 staged.ends_with(".exe"),
                 packaged.ends_with(".exe"),
@@ -1284,8 +1334,7 @@ mod tests {
     fn test_staging_fails_without_dist_artifacts() {
         let dir = tempfile::tempdir().unwrap();
         let packages = dir.path().join("packages");
-        for (target, pkg) in PLATFORM_TARGETS {
-            let _ = target;
+        for (_target, pkg, _suffix) in PLATFORM_TARGETS {
             write(
                 &packages.join(pkg).join("package.json"),
                 r#"{"name":"x","version":"0.0.1"}"#,

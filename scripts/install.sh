@@ -77,16 +77,20 @@ download_and_verify() {
   os="$1"
   arch="$2"
 
-  local asset
+  # Release asset names change over time. Each platform lists its candidates
+  # newest-first, and the installer takes the first one the release actually
+  # publishes: the musl asset dropped the cargo triple's `unknown` vendor
+  # placeholder, so releases before that rename still publish the legacy name.
+  local assets=""
   case "$os" in
     Darwin)
       case "$arch" in
-        aarch64|arm64) asset="mindctx-aarch64-apple-darwin" ;;
-        x86_64)        asset="mindctx-x86_64-apple-darwin" ;;
+        aarch64|arm64) assets="mindctx-aarch64-apple-darwin" ;;
+        x86_64)        assets="mindctx-x86_64-apple-darwin" ;;
       esac ;;
     Linux)
       case "$arch" in
-        x86_64) asset="mindctx-x86_64-unknown-linux-musl" ;;
+        x86_64) assets="mindctx-x86_64-linux-musl mindctx-x86_64-unknown-linux-musl" ;;
         aarch64|arm64)
           echo "No prebuilt Linux arm64 binary is available." >&2
           echo "Install from source with: cargo install mindctx" >&2
@@ -96,9 +100,27 @@ download_and_verify() {
       ;;
   esac
 
+  if [ -z "$assets" ]; then
+    echo "Unsupported platform: $os $arch" >&2
+    exit 1
+  fi
+
   local base_url="${RELEASE_BASE_URL}/releases/download/v${version}"
   curl -fsSL "$base_url/SHA256SUMS" -o "$tmpdir/SHA256SUMS"
-  curl -fsSL "$base_url/$asset" -o "$tmpdir/$asset"
+
+  local asset=""
+  local candidate
+  for candidate in $assets; do
+    if curl -fsSL "$base_url/$candidate" -o "$tmpdir/$candidate" 2>/dev/null; then
+      asset="$candidate"
+      break
+    fi
+  done
+  if [ -z "$asset" ]; then
+    echo "Could not download a release asset for $os $arch from $base_url" >&2
+    echo "Tried: $assets" >&2
+    exit 1
+  fi
 
   local expected_hash actual_hash
   # SHA256SUMS format: "HASH  arch_dir/mindctx-binary" — binary always at end after /

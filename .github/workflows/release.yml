@@ -3,9 +3,10 @@
 # the GitHub environment "release": configure required reviewers on that environment for
 # the manual owner approval gate. A tag<->workspace-version consistency check fails the
 # workflow before anything is published. Binaries are staged by `xtask dist` as
-# dist/<target>/mindctx-<target>[.exe] (target-qualified: GitHub Release assets are flat
-# and must be uniquely named) with target-qualified SHA256SUMS, and npm platform bins are
-# staged by `xtask npm --version-sync` before publishing.
+# dist/<target>/mindctx-<suffix>[.exe] (the cargo triple stays authoritative for the dist
+# directory; the asset name drops the `unknown` vendor placeholder so it reads like the
+# Apple assets) with target-qualified SHA256SUMS, and npm platform bins are staged by
+# `xtask npm --version-sync` before publishing.
 #
 # Auth: Trusted Publishing via OIDC (id-token: write). crates.io and npm each trust
 # the release.yml workflow per package; no long-lived tokens in GitHub secrets. Trusted
@@ -118,13 +119,16 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      # xtask stages dist/<target>/mindctx-<target>[.exe] + dist/<target>/SHA256SUMS.
+      # xtask stages dist/<target>/mindctx-<suffix>[.exe] + dist/<target>/SHA256SUMS, where
+      # `<target>` is the cargo triple (the dist dir matches `cargo build --target`) and
+      # `<suffix>` is the user-facing asset name (the cargo triple with the `unknown`
+      # vendor placeholder stripped — e.g. `mindctx-x86_64-linux-musl`).
       # The SHA256 step is portable by construction: hashing happens in Rust, not
       # with GNU coreutils (macos runners have no sha256sum).
       - name: Build and stage dist/<target>
         run: cargo run -p xtask -- dist --target ${{ matrix.target }}
 
-      # Artifact "dist-<target>" contains <target>/mindctx-<target>[.exe] and
+      # Artifact "dist-<target>" contains <target>/mindctx-<suffix>[.exe] and
       # <target>/SHA256SUMS (upload-artifact strips the leading `dist/`).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -195,7 +199,7 @@ jobs:
         run: bash scripts/verify-npm-trust.sh
 
       # merge-multiple merges every artifact flat into dist/: the result is
-      # dist/<target>/mindctx-<target>[.exe] and dist/<target>/SHA256SUMS per target.
+      # dist/<target>/mindctx-<suffix>[.exe] and dist/<target>/SHA256SUMS per target.
       - name: Download platform artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -203,7 +207,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Per-target SUMS entries are target-qualified ("<hash>  <target>/mindctx[.exe]",
+      # Per-target SUMS entries are target-qualified ("<hash>  <target>/mindctx-<suffix>[.exe]",
       # written by xtask dist), so the concatenation is unambiguous. The assembly fails
       # the workflow unless there are exactly $MATRIX_ENTRIES entries and every referenced
       # file exists.
@@ -228,14 +232,14 @@ jobs:
           echo "--- Combined SHA256SUMS ---"
           cat SHA256SUMS
 
-      # Version-sync gate + npm staging: copies dist/<target>/mindctx-<target>[.exe] into
+      # Version-sync gate + npm staging: copies dist/<target>/mindctx-<suffix>[.exe] into
       # packages/mindctx-<platform>/bin/ as mindctx[.exe] (the launcher's resolveBinPath
       # expects that name inside the package) so npm publish ships real binaries.
       - name: Version sync check + npm bin staging
         run: cargo run -p xtask -- npm --version-sync
 
       # Upload SHA256SUMS + all release binaries to GitHub Release. The staged names are
-      # target-qualified (mindctx-<target>[.exe]): release assets are flat, and five binaries
+      # target-qualified (mindctx-<suffix>[.exe]): release assets are flat, and five binaries
       # all named mindctx[.exe] would collapse into a single arbitrary upload.
       # prerelease: tags containing "-" (alpha/beta/rc) are marked prerelease so the
       # "Latest release" badge stays on the stable release.

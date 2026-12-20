@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Release-asset candidate lists**: `scripts/install.sh` tries each platform's asset names newest-first and installs the first one the release actually publishes, so an asset rename no longer breaks installation against older releases (the musl asset dropped the cargo triple's `unknown` vendor placeholder)
+- **Launcher message for platforms without a prebuilt binary**: Linux arm64 now reports that no prebuilt binary exists and points at `cargo install mindctx`, instead of blaming a registry mirror for a platform package that is never published
+
+### Changed
+
+- **Release-asset naming**: the Linux musl asset is published as `mindctx-x86_64-linux-musl` (the cargo triple stays authoritative for the `dist/` directory). The Apple and Windows asset names are unchanged
+- **Installer guards**: `scripts/install.sh` fails with an explicit "Unsupported platform" message when no asset candidate matches the detected platform, and reports the asset candidates it tried when none could be downloaded
+
+### Removed
+
+- **The `packages/mindctx-linux-arm64` package**: no prebuilt Linux arm64 artifact exists and the platform package was never published, so the directory only carried a manifest that the release version check had to keep in sync
+
 ## [0.2.1]
 
 ### Added

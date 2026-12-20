@@ -14,7 +14,8 @@ const require = createRequire(import.meta.url);
 // Import the module as a library to get exports BEFORE the describe block
 delete require.cache[require.resolve(launcherPath)];
 const launcherModule = require(launcherPath);
-const { PLATFORM_PACKAGES, mapPlatform, resolveBinPath } = launcherModule;
+const { PLATFORM_PACKAGES, PLATFORMS_WITHOUT_PREBUILT, mapPlatform, resolveBinPath } =
+  launcherModule;
 
 // Mock platform packages structure
 const mockPackages = {
@@ -28,10 +29,6 @@ const mockPackages = {
   },
   "@mindctx/linux-x64": {
     dir: join(__dirname, "node_modules", "@mindctx", "linux-x64"),
-    bin: "mindctx",
-  },
-  "@mindctx/linux-arm64": {
-    dir: join(__dirname, "node_modules", "@mindctx", "linux-arm64"),
     bin: "mindctx",
   },
   "@mindctx/win32-x64": {
@@ -96,9 +93,16 @@ describe("launcher", () => {
     assert.strictEqual(result, "@mindctx/linux-x64");
   });
 
-  test("platform mapping for linux-arm64", () => {
+  test("platform mapping for linux-arm64 is absent (no platform package is published)", () => {
     const result = mapPlatform("linux-arm64");
-    assert.strictEqual(result, "@mindctx/linux-arm64");
+    assert.strictEqual(result, undefined);
+  });
+
+  test("linux-arm64 is listed as a platform without a prebuilt binary", () => {
+    const message = PLATFORMS_WITHOUT_PREBUILT["linux-arm64"];
+    assert.ok(message);
+    assert.ok(message.includes("no prebuilt Linux arm64 binary"));
+    assert.ok(message.includes("cargo install mindctx"));
   });
 
   test("platform mapping for darwin-x64", () => {
@@ -166,19 +170,21 @@ describe("launcher", () => {
     );
   });
 
-  test("platform set contains exactly 5 platforms", () => {
+  test("platform set contains exactly the 4 published platform packages", () => {
     // Verify the platform set
-    assert.strictEqual(Object.keys(PLATFORM_PACKAGES).length, 5);
+    assert.strictEqual(Object.keys(PLATFORM_PACKAGES).length, 4);
 
     // Check for expected platforms
     assert.ok(PLATFORM_PACKAGES["win32-x64"]);
     assert.ok(PLATFORM_PACKAGES["linux-x64"]);
-    assert.ok(PLATFORM_PACKAGES["linux-arm64"]);
     assert.ok(PLATFORM_PACKAGES["darwin-x64"]);
     assert.ok(PLATFORM_PACKAGES["darwin-arm64"]);
 
     // Check that win32-arm64 is NOT present
     assert.strictEqual(PLATFORM_PACKAGES["win32-arm64"], undefined);
+    // No platform package is published for Linux arm64 (no prebuilt artifact),
+    // so it must not be mapped as if one existed.
+    assert.strictEqual(PLATFORM_PACKAGES["linux-arm64"], undefined);
   });
 
   test("shebang is first line of launcher.js", () => {
@@ -194,6 +200,32 @@ describe("launcher", () => {
       (mode & 0o111) !== 0,
       `launcher.js is not executable (mode ${mode.toString(8)})`
     );
+  });
+
+  test("linux-arm64: honest no-prebuilt message and exit code 1", () => {
+    // The launcher reads process.platform at startup; preload a module that
+    // overrides it so the main branch takes the no-prebuilt path.
+    const overridePath = join(tmpdir(), `mindctx-platform-override-${process.pid}.cjs`);
+    writeFileSync(
+      overridePath,
+      "Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });" +
+        "Object.defineProperty(process, 'arch', { value: 'arm64', configurable: true });"
+    );
+    try {
+      const res = spawnSync(process.execPath, ["--require", overridePath, launcherPath], {
+        encoding: "utf8",
+      });
+      assert.strictEqual(res.status, 1);
+      assert.strictEqual(
+        res.stderr.trim(),
+        PLATFORMS_WITHOUT_PREBUILT["linux-arm64"]
+      );
+      // The message must not send the user after a registry mirror: no
+      // @mindctx/linux-arm64 package is ever published.
+      assert.ok(!res.stderr.includes("registry mirror may lag"));
+    } finally {
+      unlinkSync(overridePath);
+    }
   });
 
   test("unknown platform: exact stderr text and exit code 1", () => {
