@@ -263,6 +263,26 @@ struct Fitted {
 /// fit the wire text into `budget` → assemble with the exact wire accounting → verify.
 /// The caller resolves the budget at the process boundary (core never reads env).
 pub fn search_with_budget(root: &Path, params: &SearchParams, budget: u64) -> Result<Envelope> {
+    search_impl(root, None, params, budget)
+}
+
+/// State-directory-aware variant of [`search_with_budget`]. If `state_dir` lies inside
+/// the searched tree, its contents are excluded from the candidate universe.
+pub fn search_with_state_dir(
+    root: &Path,
+    state_dir: &Path,
+    params: &SearchParams,
+    budget: u64,
+) -> Result<Envelope> {
+    search_impl(root, Some(state_dir), params, budget)
+}
+
+fn search_impl(
+    root: &Path,
+    state_dir: Option<&Path>,
+    params: &SearchParams,
+    budget: u64,
+) -> Result<Envelope> {
     // --- target resolution and parameter/target mismatch errors (frozen strings) ---
     let target = match params.path.as_deref() {
         None => root.to_path_buf(),
@@ -328,6 +348,7 @@ pub fn search_with_budget(root: &Path, params: &SearchParams, budget: u64) -> Re
         single_file_target,
         glob.as_ref(),
         types.as_ref(),
+        state_dir,
     )?;
 
     // --- pagination state ---
@@ -655,8 +676,12 @@ fn collect_candidates(
     single_file_target: bool,
     glob: Option<&PathGlobFilter>,
     types: Option<&ignore::types::Types>,
+    state_dir: Option<&Path>,
 ) -> Result<(Vec<traversal::Candidate>, Vec<SkipDetail>), Error> {
     if single_file_target {
+        if state_dir.is_some_and(|dir| crate::config::path_is_within(target, dir)) {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let metadata = std::fs::metadata(target)?;
         let rel = target
             .file_name()
@@ -675,8 +700,11 @@ fn collect_candidates(
         }
         return Ok((Vec::new(), Vec::new()));
     }
-    let (mut candidates, skips) =
-        traversal::collect(target, server_root, &traversal::TraversalPolicy::Search)?;
+    let policy = traversal::TraversalPolicy::Search;
+    let (mut candidates, skips) = match state_dir {
+        Some(dir) => traversal::collect_with_state_dir(target, server_root, &policy, dir)?,
+        None => traversal::collect(target, server_root, &policy)?,
+    };
     traversal::order_search(&mut candidates);
     candidates.retain(|candidate| passes_filters(candidate, glob, types));
     Ok((candidates, skips))

@@ -57,15 +57,42 @@ pub fn collect(
     server_root: &Path,
     policy: &TraversalPolicy,
 ) -> Result<(Vec<Candidate>, Vec<SkipDetail>), Error> {
+    collect_impl(root, server_root, policy, None)
+}
+
+/// State-directory-aware variant of [`collect`]. Files anywhere below `state_dir` are
+/// pruned exactly like the built-in `.mindctx/` runtime directory, so redirected state
+/// never leaks into search or glob results even when it lives inside the project root.
+pub fn collect_with_state_dir(
+    root: &Path,
+    server_root: &Path,
+    policy: &TraversalPolicy,
+    state_dir: &Path,
+) -> Result<(Vec<Candidate>, Vec<SkipDetail>), Error> {
+    collect_impl(root, server_root, policy, Some(state_dir))
+}
+
+fn collect_impl(
+    root: &Path,
+    server_root: &Path,
+    policy: &TraversalPolicy,
+    state_dir: Option<&Path>,
+) -> Result<(Vec<Candidate>, Vec<SkipDetail>), Error> {
     if !root.is_dir() {
         return Err(Error::Config(format!(
             "traversal root is not a directory: {}",
             root.display()
         )));
     }
+    let exclusion = state_dir
+        .map(|dir| crate::config::state_exclusion(root, dir))
+        .unwrap_or(crate::config::StateExclusion::None);
+    if matches!(exclusion, crate::config::StateExclusion::All) {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let mut candidates = Vec::new();
     let mut skips = Vec::new();
-    for entry in build_walker(root, policy) {
+    for entry in build_walker(root, policy, exclusion) {
         let entry = match entry {
             Ok(entry) => entry,
             // One unreachable entry (permission, vanished mid-walk) is reported, not fatal.
@@ -97,10 +124,15 @@ pub fn collect(
 /// - `ignore(true)` honors `.ignore` files; the git flags honor `.gitignore`, global excludes
 ///   and `.git/info/exclude` (search and glob's default `Ignore` mode).
 /// - `standard_filters(false)` (glob) turns every filter off; only what the mode re-enables applies.
-/// - `.git` is pruned under every policy except at depth 0 (a root literally named `.git` stays
-///   traversable). `.git` internals are never useful glob output, so the prune is shared
-///   instead of search-only.
-fn build_walker(root: &Path, policy: &TraversalPolicy) -> ignore::Walk {
+/// - `.git` and `.mindctx` are pruned under every policy except at depth 0 (a root literally
+///   named that way stays traversable). VCS internals and mindctx runtime state are never
+///   useful tool output, so the prune is shared instead of search-only.
+/// - a redirected state directory inside this walk root is pruned by its exact relative path.
+fn build_walker(
+    root: &Path,
+    policy: &TraversalPolicy,
+    state_exclusion: crate::config::StateExclusion,
+) -> ignore::Walk {
     let mut builder = ignore::WalkBuilder::new(root);
     match policy {
         TraversalPolicy::Search => {
@@ -134,9 +166,15 @@ fn build_walker(root: &Path, policy: &TraversalPolicy) -> ignore::Walk {
     // Predictable semantics (same choice as index::walk): gitignore applies even outside
     // a git repository — scratch projects can still exclude generated files.
     builder.require_git(false);
-    // Prune `.git` (except the root itself — someone may point at one). Shared by search and
-    // glob: VCS internals are never useful default output under either tool.
-    builder.filter_entry(|entry| entry.depth() == 0 || entry.file_name() != ".git");
+    // Prune VCS internals and the default mindctx runtime directory at every depth except
+    // the root itself, then prune the redirect state subtree when it falls inside this walk.
+    let walk_root = root.to_path_buf();
+    builder.filter_entry(move |entry| {
+        if entry.depth() > 0 && (entry.file_name() == ".git" || entry.file_name() == ".mindctx") {
+            return false;
+        }
+        !state_exclusion.excludes(&walk_root, entry.path())
+    });
     builder.follow_links(false);
     builder.build()
 }

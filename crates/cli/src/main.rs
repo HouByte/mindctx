@@ -3,9 +3,10 @@
 //! mindctx CLI: `mindctx serve` (MCP stdio, 4 tools: search/glob/read/outline) plus
 //! the status/index inspection subcommands.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+use mindctx_core::config::{self, StateDir};
 
 #[derive(Parser)]
 #[command(
@@ -26,13 +27,20 @@ enum Command {
         /// Project root (corpus scope); defaults to the current working directory. Use this when the host cannot set cwd
         #[arg(long)]
         root: Option<PathBuf>,
+        /// Per-project state directory; overrides MINDCTX_STATE_DIR (default: <root>/.mindctx)
+        #[arg(long, value_name = "DIR")]
+        state_dir: Option<PathBuf>,
         /// Wire presentation: text (default, one rendered page per result) | envelope
         /// (complete envelope JSON for machine consumers). Overrides MINDCTX_WIRE.
         #[arg(long)]
         wire: Option<String>,
     },
     /// Show index and connection status
-    Status,
+    Status {
+        /// Per-project state directory; overrides MINDCTX_STATE_DIR (default: <root>/.mindctx)
+        #[arg(long, value_name = "DIR")]
+        state_dir: Option<PathBuf>,
+    },
     /// Build/rebuild the index (direct rg-layer query needs no prebuilt index; this command only reports corpus coverage)
     Index,
 }
@@ -40,7 +48,11 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Serve { root, wire } => {
+        Command::Serve {
+            root,
+            state_dir,
+            wire,
+        } => {
             // stdout is the MCP protocol channel; logs go to stderr only.
             tracing_subscriber::fmt()
                 .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -54,16 +66,29 @@ async fn main() -> anyhow::Result<()> {
                 .canonicalize()
                 .map_err(|e| anyhow::anyhow!("project root unreachable {root:?}: {e}"))?;
             let wire = resolve_wire_mode(wire.as_deref())?;
+            let state_dir = resolve_effective_state_dir(&root, state_dir.as_deref())?;
             eprintln!("[mindctx] serve project root: {}", root.display());
             eprintln!("[mindctx] serve wire mode: {}", wire.as_str());
-            mindctx_mcp::serve_stdio(root, wire)
+            eprintln!(
+                "[mindctx] serve state directory: {} (source: {})",
+                state_dir.path().display(),
+                state_dir.source()
+            );
+            mindctx_mcp::serve_stdio_with_state(root, wire, state_dir)
                 .await
                 .map_err(|e| anyhow::anyhow!(e))?;
             Ok(())
         }
-        Command::Status => status(),
+        Command::Status { state_dir } => status(state_dir.as_deref()),
         Command::Index => index_report(),
     }
+}
+
+/// Resolve `--state-dir` > `MINDCTX_STATE_DIR` > `<root>/.mindctx` at the process
+/// boundary; the core library receives the already-resolved value.
+fn resolve_effective_state_dir(root: &Path, explicit: Option<&Path>) -> anyhow::Result<StateDir> {
+    let env = std::env::var_os(config::STATE_DIR_ENV_VAR);
+    config::resolve_state_dir(root, explicit, env.as_deref()).map_err(anyhow::Error::from)
 }
 
 /// Resolves the wire mode at the process boundary: explicit `--wire` → `MINDCTX_WIRE`
@@ -84,7 +109,8 @@ fn resolve_wire_mode(explicit: Option<&str>) -> anyhow::Result<mindctx_core::wir
 /// reports the scope retrieval will cover.
 fn index_report() -> anyhow::Result<()> {
     let root = std::env::current_dir()?;
-    let files = mindctx_core::index::walk(&root)?;
+    let state_dir = resolve_effective_state_dir(&root, None)?;
+    let files = mindctx_core::index::walk_with_state_dir(&root, state_dir.path())?;
     println!("Project root: {}", root.display());
     println!(
         "the current scope queries the rg layer directly (zero index cost), no prebuild needed; retrieval corpus coverage:"
@@ -104,15 +130,17 @@ fn index_report() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn status() -> anyhow::Result<()> {
+fn status(state_dir: Option<&Path>) -> anyhow::Result<()> {
     let root = std::env::current_dir()?;
-    let project = mindctx_core::config::project_dir(&root);
-    let index_db = project.join("index.db");
+    let state_dir = resolve_effective_state_dir(&root, state_dir)?;
+    let project = state_dir.path();
+    let index_db = state_dir.index_db_path();
     println!("mindctx v{}", mindctx_core::VERSION);
     println!("Project root: {}", root.display());
     println!(
-        "Run directory: {} ({})",
+        "Run directory: {} (source: {}; {})",
         project.display(),
+        state_dir.source(),
         if project.exists() {
             "exists"
         } else {
@@ -127,7 +155,7 @@ fn status() -> anyhow::Result<()> {
             "not built (retrieval queries the rg layer directly; no index required)"
         }
     );
-    match mindctx_core::index::walk(&root) {
+    match mindctx_core::index::walk_with_state_dir(&root, state_dir.path()) {
         Ok(files) => println!(
             "Retrieval corpus: {} files (gitignore respected)",
             files.len()

@@ -76,6 +76,13 @@ mindctx --version
 
 常用参数：
 
+- `--state-dir DIR` — 把所有 per-project 状态（`config.toml` 覆盖、`index.db`，以及将来的
+  cache / journal）重定向到 `DIR`。未传 flag 时读取 `MINDCTX_STATE_DIR`；优先级为
+  `--state-dir` > `MINDCTX_STATE_DIR` > `<root>/.mindctx`（默认，保持向后兼容）。传入路径
+  原样使用（不拼 root、不加 hash），仅在真正需要写入时按需创建，Unix 权限为 `0700`，且
+  不会在 `<root>` 下创建 `.mindctx/`。如果 `DIR` 恰好在项目根内，`search` 和 `glob` 会像
+  忽略 `.mindctx/` 一样忽略它。`status` 也接受 `--state-dir DIR`，并显示实际生效目录及
+  来源（`flag` / `env` / `default`）。
 - `--wire text|envelope` — wire 呈现模式。`text`（默认）是 LLM 注入面：每次调用返回一个被 token 预算约束的文本页。`envelope` 返回完整 envelope JSON（HTTP / IDE 插件 / 契约测试等机器消费方）。
 - `MINDCTX_WIRE` 环境变量在没有 `--wire` 时生效。
 
@@ -159,7 +166,7 @@ irm https://mindctx.com/uninstall.ps1 | iex
 
 只读辅助命令：
 
-- `status` — 版本、项目根、run 目录是否存在、索引状态、检索语料大小
+- `status` — 版本、项目根、实际生效的 run 目录及其来源（`flag` / `env` / `default`）、索引状态、检索语料大小
 - `index` — 语料遍历报告（文件数、Top 扩展名、总字节数）。检索直接走 rg 层，无需预建索引
 
 ## 贡献

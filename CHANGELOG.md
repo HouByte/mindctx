@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Redirectable per-project state directory**: `mindctx serve --state-dir DIR` and
+  `MINDCTX_STATE_DIR` move config overrides, `index.db`, and future cache/journal state out
+  of `<root>/.mindctx` while preserving the exact supplied path; precedence is flag > env >
+  default. Directories are created lazily with mode `0700` on Unix, state inside the root is
+  excluded from `search`/`glob`, and `status [--state-dir DIR]` reports the effective
+  directory plus its source
 - **Release-asset candidate lists**: `scripts/install.sh` tries each platform's asset names newest-first and installs the first one the release actually publishes, so an asset rename no longer breaks installation against older releases (the musl asset dropped the cargo triple's `unknown` vendor placeholder)
 - **Launcher message for platforms without a prebuilt binary**: Linux arm64 now reports that no prebuilt binary exists and points at `cargo install mindctx`, instead of blaming a registry mirror for a platform package that is never published
 
