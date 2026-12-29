@@ -363,8 +363,8 @@ impl ServerHandler for MindctxServer {
         Some(tool)
     }
 
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(
                 Implementation::new("mindctx", mindctx_core::VERSION)
                     .with_title("mindctx — local context engineering layer"),
