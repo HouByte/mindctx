@@ -94,11 +94,22 @@ impl Client {
     /// Used to test host-specific behavior (e.g. Codex hard cap) without calling
     /// `list_tools` first.
     async fn spawn_with_client_name(cwd: &PathBuf, wire: WireMode, client_name: &str) -> Self {
-        let args: Vec<String> = vec![
+        Self::spawn_with_args(cwd, wire, client_name, &[]).await
+    }
+
+    /// Same as [`Self::spawn_with_client_name`] with additional CLI arguments appended.
+    async fn spawn_with_args(
+        cwd: &PathBuf,
+        wire: WireMode,
+        client_name: &str,
+        extra_args: &[&str],
+    ) -> Self {
+        let mut args: Vec<String> = vec![
             "serve".to_string(),
             "--wire".to_string(),
             wire.as_str().to_string(),
         ];
+        args.extend(extra_args.iter().map(|arg| (*arg).to_string()));
 
         let mut child = Command::new(mindctx_bin())
             .args(&args)
@@ -653,4 +664,61 @@ async fn codex_skips_list_tools_direct_tool_call_succeeds() {
         "token accounting must be present"
     );
     client.shutdown().await;
+}
+
+#[tokio::test]
+async fn serve_state_dir_redirects_without_creating_root_mindctx_and_is_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let state_dir = root.join("runtime-state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("visible.rs"), "STATE_NEEDLE\n").unwrap();
+    std::fs::write(state_dir.join("index.db"), "STATE_NEEDLE\n").unwrap();
+    std::fs::create_dir_all(state_dir.join("cache")).unwrap();
+    std::fs::write(state_dir.join("cache/journal"), "STATE_NEEDLE\n").unwrap();
+
+    let root_arg = root.to_str().expect("temporary root is UTF-8");
+    let state_arg = state_dir.to_str().expect("temporary state dir is UTF-8");
+    let mut client = Client::spawn_with_args(
+        &root,
+        WireMode::Envelope,
+        "contract-test",
+        &["--root", root_arg, "--state-dir", state_arg],
+    )
+    .await;
+
+    let search = client
+        .request(
+            "tools/call",
+            json!({"name": "search", "arguments": {"pattern": "STATE_NEEDLE", "output_mode": "files_with_matches"}}),
+        )
+        .await
+        .expect("search round trip");
+    assert_eq!(search["isError"], json!(false));
+    let env = envelope_of(&search);
+    let text = env["text"].as_str().unwrap_or_default();
+    assert!(text.contains("visible.rs"), "{text}");
+    assert!(!text.contains("runtime-state"), "{text}");
+    assert!(!text.contains("index.db"), "{text}");
+
+    let glob = client
+        .request(
+            "tools/call",
+            json!({"name": "glob", "arguments": {"pattern": "**/*", "filter_mode": "all", "output_mode": "paths", "sort": "path"}}),
+        )
+        .await
+        .expect("glob round trip");
+    assert_eq!(glob["isError"], json!(false));
+    let env = envelope_of(&glob);
+    let text = env["text"].as_str().unwrap_or_default();
+    assert!(text.contains("visible.rs"), "{text}");
+    assert!(!text.contains("runtime-state"), "{text}");
+    assert!(!text.contains("journal"), "{text}");
+
+    client.shutdown().await;
+    assert!(
+        !root.join(".mindctx").exists(),
+        "explicit --state-dir must never create <root>/.mindctx"
+    );
 }

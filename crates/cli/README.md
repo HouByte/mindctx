@@ -58,6 +58,11 @@ Add mindctx as an MCP server in your agent's config:
 `serve` exposes the four tools over stdio JSON-RPC. Point it at a project root with
 `--root /path/to/project`, or let it inherit the current directory.
 
+Per-project state defaults to `<root>/.mindctx` and can be redirected with
+`serve --state-dir DIR` or `MINDCTX_STATE_DIR` (flag > env > default). The directory is used
+verbatim and created lazily on first write; `status` shows the effective directory and its
+source.
+
 Full design, development, and release docs: [github.com/HouByte/mindctx](https://github.com/HouByte/mindctx).
 
 ## License

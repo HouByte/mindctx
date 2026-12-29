@@ -13,12 +13,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mindctx_core::budget::{self, ToolKind};
+use mindctx_core::config::StateDir;
 use mindctx_core::envelope::Envelope;
 use mindctx_core::error::Error;
 use mindctx_core::guard::{self, GuardedTurnPool, TURN_GAP, profile_for_host};
-use mindctx_core::retrieve::glob_tool::{GlobParams, glob_with_budget};
+use mindctx_core::retrieve::glob_tool::{GlobParams, glob_with_state_dir};
 use mindctx_core::retrieve::read::{ReadParams, read_with_budget};
-use mindctx_core::retrieve::{DEFAULT_OUTLINE_DEPTH, SearchParams, search_with_budget};
+use mindctx_core::retrieve::{DEFAULT_OUTLINE_DEPTH, SearchParams, search_with_state_dir};
 use mindctx_core::symbol::{OutlineParams, outline_with_budget};
 use mindctx_core::tokenize::count_tokens;
 use mindctx_core::wire::WireMode;
@@ -83,6 +84,8 @@ pub struct OutlineRequest {
 /// captured during `initialize` (see [`MindctxServer::pool`]).
 pub struct MindctxServer {
     root: PathBuf,
+    /// Effective per-project state directory (redirected by the CLI when configured).
+    state_dir: StateDir,
     wire: WireMode,
     /// Captured during `initialize`: the host identity drives [`profile_for_host`].
     host_name: std::sync::OnceLock<Option<String>>,
@@ -100,8 +103,16 @@ impl MindctxServer {
 
     /// Explicit wire mode (the CLI resolves `--wire` / `MINDCTX_WIRE`).
     pub fn with_wire(root: PathBuf, wire: WireMode) -> Self {
+        let state_dir = StateDir::default_for(&root);
+        Self::with_wire_and_state(root, wire, state_dir)
+    }
+
+    /// Explicit wire mode and state directory (the CLI resolves all sources before
+    /// constructing the server; core and MCP never read process environment variables).
+    pub fn with_wire_and_state(root: PathBuf, wire: WireMode, state_dir: StateDir) -> Self {
         Self {
             root,
+            state_dir,
             wire,
             host_name: std::sync::OnceLock::new(),
             pool: std::sync::OnceLock::new(),
@@ -221,8 +232,9 @@ impl MindctxServer {
         // blocking pool (not the async workers) for the duration of the synchronous
         // core work; the turn pool is enforced inside `run_page`.
         let root = self.root.clone();
+        let state_dir = self.state_dir.path().to_path_buf();
         self.run_page(ToolKind::Search, move |budget| {
-            search_with_budget(&root, &params, budget)
+            search_with_state_dir(&root, &state_dir, &params, budget)
         })
         .await
     }
@@ -242,8 +254,9 @@ impl MindctxServer {
         Parameters(params): Parameters<GlobParams>,
     ) -> Result<CallToolResult, McpError> {
         let root = self.root.clone();
+        let state_dir = self.state_dir.path().to_path_buf();
         self.run_page(ToolKind::Glob, move |budget| {
-            glob_with_budget(&root, &params, budget)
+            glob_with_state_dir(&root, &state_dir, &params, budget)
         })
         .await
     }
@@ -622,7 +635,17 @@ fn normalize_input_schema(
 /// current working directory. `wire`: the resolved presentation mode (`--wire`/`MINDCTX_WIRE`).
 /// Note: stdout is the protocol channel; any logging must go to stderr.
 pub async fn serve_stdio(root: PathBuf, wire: WireMode) -> Result<(), McpError> {
-    let service = MindctxServer::with_wire(root, wire)
+    let state_dir = StateDir::default_for(&root);
+    serve_stdio_with_state(root, wire, state_dir).await
+}
+
+/// Runs the MCP server over stdio with an explicit per-project state directory.
+pub async fn serve_stdio_with_state(
+    root: PathBuf,
+    wire: WireMode,
+    state_dir: StateDir,
+) -> Result<(), McpError> {
+    let service = MindctxServer::with_wire_and_state(root, wire, state_dir)
         .serve(stdio())
         .await
         .map_err(|e| McpError::internal_error(e.to_string(), None))?;

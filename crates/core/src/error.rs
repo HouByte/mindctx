@@ -13,6 +13,9 @@ pub enum Error {
     #[error("index error: {0}")]
     Index(String),
 
+    #[error("state directory error: {0}")]
+    StateDir(String),
+
     #[error("encoding error: {0}")]
     Encoding(String),
 

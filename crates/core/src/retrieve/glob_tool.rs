@@ -109,12 +109,29 @@ const HARD_CAP: usize = 100_000;
 /// paginate → fit the wire text into `budget` → assemble. The caller resolves the
 /// budget at the process boundary (core never reads env).
 pub fn glob_with_budget(root: &Path, params: &GlobParams, budget: u64) -> Result<Envelope> {
-    glob_impl(root, params, budget, HARD_CAP)
+    glob_impl(root, params, budget, HARD_CAP, None)
+}
+
+/// State-directory-aware variant of [`glob_with_budget`]. If `state_dir` lies inside
+/// the traversed tree, its contents are excluded from the candidate universe.
+pub fn glob_with_state_dir(
+    root: &Path,
+    state_dir: &Path,
+    params: &GlobParams,
+    budget: u64,
+) -> Result<Envelope> {
+    glob_impl(root, params, budget, HARD_CAP, Some(state_dir))
 }
 
 /// [`glob_with_budget`] with the match hard cap injected (tests drive a small cap to
 /// assert the real error text; production always passes [`HARD_CAP`]).
-fn glob_impl(root: &Path, params: &GlobParams, budget: u64, hard_cap: usize) -> Result<Envelope> {
+fn glob_impl(
+    root: &Path,
+    params: &GlobParams,
+    budget: u64,
+    hard_cap: usize,
+    state_dir: Option<&Path>,
+) -> Result<Envelope> {
     // --- parameter validation ---
     let patterns = &params.pattern.0;
     if patterns.is_empty() {
@@ -157,7 +174,10 @@ fn glob_impl(root: &Path, params: &GlobParams, budget: u64, hard_cap: usize) -> 
     let policy = TraversalPolicy::Glob {
         filter_mode: params.filter_mode,
     };
-    let (mut candidates, traversal_skips) = traversal::collect(&target, root, &policy)?;
+    let (mut candidates, traversal_skips) = match state_dir {
+        Some(dir) => traversal::collect_with_state_dir(&target, root, &policy, dir)?,
+        None => traversal::collect(&target, root, &policy)?,
+    };
 
     // --- filter through glob patterns ---
     candidates.retain(|candidate| glob.admits(&candidate.rel_display));
@@ -783,7 +803,7 @@ mod tests {
         };
 
         // The fixture matches more than 3 files, so the injected cap trips.
-        let err = glob_impl(root, &params, budget::DEFAULT_TOKEN_BUDGET, 3).unwrap_err();
+        let err = glob_impl(root, &params, budget::DEFAULT_TOKEN_BUDGET, 3, None).unwrap_err();
         assert_eq!(
             err.to_string(),
             "configuration error: Match cap exceeded: more than 3 files matched. Narrow the pattern or the path."

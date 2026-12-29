@@ -8,13 +8,41 @@
 
 use std::path::PathBuf;
 
+use mindctx_core::config::StateDir;
 use mindctx_core::wire::WireMode;
 use mindctx_mcp::MindctxServer;
 use rmcp::RoleClient;
 use rmcp::service::{RunningService, ServiceExt};
 
+/// Locate the workspace `mindctx` binary for CLI subprocess tests.
+#[allow(dead_code)]
+pub fn mindctx_bin() -> PathBuf {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_mindctx") {
+        return PathBuf::from(path);
+    }
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR set");
+    let workspace_root = PathBuf::from(manifest)
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("workspace root")
+        .to_path_buf();
+    let bin_name = if cfg!(windows) {
+        "mindctx.exe"
+    } else {
+        "mindctx"
+    };
+    for profile in ["debug", "release"] {
+        let path = workspace_root.join(format!("target/{profile}/{bin_name}"));
+        if path.exists() {
+            return path;
+        }
+    }
+    workspace_root.join(format!("target/debug/{bin_name}"))
+}
+
 /// Resolve the polyglot fixture corpus used by every cross-language test.
 /// Canonical absolute path, resolved via `canonicalize` to collapse any symlinks.
+#[allow(dead_code)]
 pub fn fixture_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures/polyglot")
@@ -48,9 +76,21 @@ pub async fn connected_client_with_wire(
     root: PathBuf,
     wire: WireMode,
 ) -> RunningService<RoleClient, ()> {
+    let state_dir = StateDir::default_for(&root);
+    connected_client_with_state(root, wire, state_dir).await
+}
+
+/// Same as [`connected_client_with_wire`] with an explicit state directory, used by
+/// host-redirection contract tests.
+#[allow(dead_code)]
+pub async fn connected_client_with_state(
+    root: PathBuf,
+    wire: WireMode,
+    state_dir: StateDir,
+) -> RunningService<RoleClient, ()> {
     let (client_transport, server_transport) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
-        let service = MindctxServer::with_wire(root, wire)
+        let service = MindctxServer::with_wire_and_state(root, wire, state_dir)
             .serve(server_transport)
             .await
             .expect("server initialization must succeed");

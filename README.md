@@ -146,6 +146,15 @@ running user can.
 
 Useful flags:
 
+- `--state-dir DIR` — redirect every per-project state artifact (`config.toml` overrides,
+  `index.db`, and future cache/journal files) into `DIR`. `MINDCTX_STATE_DIR` supplies the
+  same value when the flag is absent; precedence is `--state-dir` > `MINDCTX_STATE_DIR` >
+  `<root>/.mindctx` (the backward-compatible default). The supplied path is used verbatim
+  (no root joining or hashing), created lazily with mode `0700` on Unix when a write needs
+  it, and never causes `<root>/.mindctx` to be created. If `DIR` happens to be inside the
+  project root, `search` and `glob` exclude it just like `.mindctx/`. `status` also accepts
+  `--state-dir DIR` and reports the effective directory plus its source (`flag`, `env`, or
+  `default`).
 - `--wire text|envelope` — wire presentation mode. `text` (default) is the LLM injection
   surface: the model sees a single token-budgeted text page per call. `envelope` returns the
   complete envelope JSON for machine consumers (HTTP / IDE plugin / contract test).
@@ -181,7 +190,8 @@ The installer appends this block automatically (steps 2–3 above). Manual setup
 
 Read-only helpers:
 
-- `status` — version, project root, run-dir presence, index status, retrieval corpus size.
+- `status` — version, project root, effective run directory and its source (`flag` / `env` /
+  `default`), index status, retrieval corpus size.
 - `index` — corpus walk report (file count, top extensions, total bytes). Retrieval
   queries the rg layer directly, so no prebuilt index is required.
 

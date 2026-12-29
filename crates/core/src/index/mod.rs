@@ -22,15 +22,34 @@ pub struct FileEntry {
 /// additionally skipping mindctx's own runtime directory `.mindctx/` and oversized files.
 /// Output is sorted by relative path, keeping retrieval and reports deterministic.
 pub fn walk(root: &Path) -> Result<Vec<FileEntry>> {
+    walk_impl(root, None)
+}
+
+/// Walks the corpus while also pruning a redirected state directory. This is the
+/// state-aware counterpart used by `status`, `index`, and any future index writer.
+pub fn walk_with_state_dir(root: &Path, state_dir: &Path) -> Result<Vec<FileEntry>> {
+    walk_impl(root, Some(state_dir))
+}
+
+fn walk_impl(root: &Path, state_dir: Option<&Path>) -> Result<Vec<FileEntry>> {
     let root = root
         .canonicalize()
         .map_err(|e| Error::Index(format!("project root unreachable {root:?}: {e}")))?;
+    let state_exclusion = state_dir.map(|dir| crate::config::state_exclusion(&root, dir));
     let mut out = Vec::new();
+    let walker_root = root.clone();
     let walker = ignore::WalkBuilder::new(&root)
         // Respect .gitignore even in non-git directories (scratch projects can still exclude
         // generated files); unlike rg's default (require_git), we take the more predictable semantics.
         .require_git(false)
-        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != ".mindctx")
+        .filter_entry(move |entry| {
+            if entry.depth() > 0 && entry.file_name() == ".mindctx" {
+                return false;
+            }
+            state_exclusion
+                .as_ref()
+                .is_none_or(|exclusion| !exclusion.excludes(&walker_root, entry.path()))
+        })
         .build();
     for entry in walker {
         let entry = match entry {

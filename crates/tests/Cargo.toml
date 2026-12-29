@@ -48,6 +48,10 @@ path = "core/path_resolution.rs"
 name = "index_walk"
 path = "core/index_walk.rs"
 
+[[test]]
+name = "state_dir"
+path = "core/state_dir.rs"
+
 # Dev-deps merged from crates/{core,mcp,cli} after per-crate tests/ dirs were
 # consolidated here.
 [dev-dependencies]
