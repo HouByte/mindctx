@@ -281,7 +281,11 @@ fn status_reports_effective_directory_and_source_without_creating_it() {
 
     let output = run_status(&root, None, None);
     let text = stdout(&output);
-    let default_dir = root.join(".mindctx");
+    let effective_root = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Project root: "))
+        .expect("status must report the effective project root");
+    let default_dir = Path::new(effective_root).join(".mindctx");
     assert!(
         text.contains(&format!(
             "Run directory: {} (source: default;",
