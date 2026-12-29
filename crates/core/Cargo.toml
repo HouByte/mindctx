@@ -33,7 +33,7 @@ serde_json = { workspace = true }
 schemars = { workspace = true } # MCP wire schemas publish core param structs directly
 thiserror = { workspace = true }
 home = { workspace = true }
-chrono = { workspace = true } # mtime rendering (glob details); no hand-rolled calendar math
+time = { workspace = true } # mtime rendering (glob details); no hand-rolled calendar math
 sha2 = { workspace = true }
 hex = { workspace = true }
 # rg-layer retrieval + tree-sitter outline + token accounting

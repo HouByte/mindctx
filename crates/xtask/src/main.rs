@@ -337,20 +337,20 @@ fn release(args: &[String]) {
     }
 
     // dry_run=true skips the dist/bin staging.
-    if !no_verify {
-        if let Err(err) = npm_version_sync(
+    if !no_verify
+        && let Err(err) = npm_version_sync(
             &packages_dir,
             &root.join("dist"),
             &root.join("Cargo.toml"),
             true,
-        ) {
-            eprintln!(
-                "xtask release: version-sync self-check FAILED after file writes; \
-                 files have been modified but not committed.\n  {}",
-                err
-            );
-            std::process::exit(1);
-        }
+        )
+    {
+        eprintln!(
+            "xtask release: version-sync self-check FAILED after file writes; \
+             files have been modified but not committed.\n  {}",
+            err
+        );
+        std::process::exit(1);
     }
 
     for path in &changed {

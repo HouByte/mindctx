@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Dependency security refresh**: update `rmcp` to 3.17.1, `tokio` to 1.55.1, and
+  `serde_json` to 1.0.157 to clear the current RustSec advisory set; replace `chrono` with
+  `time`, disable unused `rmcp` default features, allow the Zlib license used by `foldhash`,
+  and raise the workspace MSRV to Rust 1.88
 - **Release-asset naming**: the Linux musl asset is published as `mindctx-x86_64-linux-musl` (the cargo triple stays authoritative for the `dist/` directory). The Apple and Windows asset names are unchanged
 - **Installer guards**: `scripts/install.sh` fails with an explicit "Unsupported platform" message when no asset candidate matches the detected platform, and reports the asset candidates it tried when none could be downloaded
 

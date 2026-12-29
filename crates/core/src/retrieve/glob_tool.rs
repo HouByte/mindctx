@@ -2,10 +2,10 @@
 
 //! Glob tool: structured path matching with sort, details, and pagination.
 
-use chrono::{DateTime, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::SystemTime;
+use time::OffsetDateTime;
 
 use super::search_render::{Noun, fit_largest, quantify};
 use crate::budget::{self, ToolKind, what};
@@ -394,9 +394,19 @@ fn format_systemtime(time: &SystemTime) -> String {
     let duration = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
-    DateTime::from_timestamp(duration.as_secs() as i64, duration.subsec_nanos())
-        .unwrap_or_default()
-        .to_rfc3339_opts(SecondsFormat::Nanos, true)
+    let nanos = i128::try_from(duration.as_nanos()).unwrap_or(i128::MAX);
+    let timestamp =
+        OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}Z",
+        timestamp.year(),
+        timestamp.month() as u8,
+        timestamp.day(),
+        timestamp.hour(),
+        timestamp.minute(),
+        timestamp.second(),
+        timestamp.nanosecond(),
+    )
 }
 
 /// Assembles the envelope for a successful glob result from a budget-fitted page.

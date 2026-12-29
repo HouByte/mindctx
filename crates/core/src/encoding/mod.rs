@@ -177,16 +177,15 @@ pub fn decide(bytes: &[u8]) -> Decision<'_> {
 
     // Step 4/5: chardetng nomination over the whole file, restricted to the fixed legacy set
     // (automatic detection is limited to that set) and gated on evidence.
-    if count_non_ascii(bytes) >= MIN_NOMINATION_EVIDENCE_BYTES {
-        if let Some(enc) = nomination(bytes) {
-            if let Some(decoded) = validate_legacy(enc, bytes, true) {
-                return Decision::Text {
-                    decoded: Cow::Owned(decoded),
-                    notes: Vec::new(),
-                    fallback: Some(legacy_label(enc)),
-                };
-            }
-        }
+    if count_non_ascii(bytes) >= MIN_NOMINATION_EVIDENCE_BYTES
+        && let Some(enc) = nomination(bytes)
+        && let Some(decoded) = validate_legacy(enc, bytes, true)
+    {
+        return Decision::Text {
+            decoded: Cow::Owned(decoded),
+            notes: Vec::new(),
+            fallback: Some(legacy_label(enc)),
+        };
     }
 
     // Step 6: every fixed legacy codec under the full hard checks; every clean decode is a
@@ -319,15 +318,14 @@ fn matching_bom(bytes: &[u8]) -> Option<(TextCodec, usize)> {
 /// Hand-rolled strict UTF-32 (explicit labels): any non-multiple-of-4 length,
 /// surrogate, or out-of-range scalar is a hard failure.
 fn try_decode_utf32(bytes: &[u8], little_endian: bool) -> Option<String> {
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
-    let units = bytes.chunks_exact(4).map(|chunk| {
-        let word: [u8; 4] = chunk.try_into().expect("chunks_exact yields 4-byte groups");
+    let units = bytes.as_chunks::<4>().0.iter().map(|word| {
         if little_endian {
-            u32::from_le_bytes(word)
+            u32::from_le_bytes(*word)
         } else {
-            u32::from_be_bytes(word)
+            u32::from_be_bytes(*word)
         }
     });
     units.map(char::from_u32).collect()

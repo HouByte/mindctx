@@ -537,22 +537,22 @@ impl GroupPlan {
         files: &[ContentFile<'_>],
         options: &ContentRenderOptions,
     ) {
-        if options.only_matching {
-            if let Some(ranges) = self.starts_at.get(&line) {
-                for range in ranges {
-                    let text = files[self.file_index]
-                        .table
-                        .text()
-                        .get(range.clone())
-                        .unwrap_or_default();
-                    out.push(format_only_match(
-                        &match_prefix(line, options.line_numbers),
-                        text,
-                        options.match_window,
-                    ));
-                }
-                return;
+        if options.only_matching
+            && let Some(ranges) = self.starts_at.get(&line)
+        {
+            for range in ranges {
+                let text = files[self.file_index]
+                    .table
+                    .text()
+                    .get(range.clone())
+                    .unwrap_or_default();
+                out.push(format_only_match(
+                    &match_prefix(line, options.line_numbers),
+                    text,
+                    options.match_window,
+                ));
             }
+            return;
         }
         while self.cursor < self.matched.len() && self.matched[self.cursor].1 < line {
             self.cursor += 1;
